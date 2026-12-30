@@ -1,0 +1,95 @@
+// Documentación general del proyecto
+Project mini_crm_leads_appsec {
+  database_type: 'PostgreSQL'
+  Note: '''
+    Mini-CRM de Enriquecimiento y Calificación de Leads (Secure-by-Design).
+    Gestionado en Supabase (PostgreSQL + Auth + RLS).
+
+    Regla global de seguridad:
+    - Todas las tablas de negocio incluyen user_id con RLS activo (auth.uid() = user_id)
+      para aislar carteras entre usuarios y prevenir IDOR.
+    - audit_logs es de solo lectura (SELECT) para el cliente autenticado.
+  '''
+}
+
+// ------------------------------------------------------------------
+// Referencia interna gestionada por Supabase Auth (NO crear en public)
+// ------------------------------------------------------------------
+Table auth.users {
+  id uuid [pk, note: 'UUID único generado por Supabase Auth']
+
+  Note: 'Tabla interna de autenticación. Se incluye solo para visualizar las relaciones user_id.'
+}
+
+// ------------------------------------------------------------------
+// Tablas de negocio (esquema public)
+// ------------------------------------------------------------------
+Table companies {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Identificador único de la empresa']
+  user_id uuid [not null, note: 'Dueño del registro (FK a auth.users). Filtro RLS: auth.uid() = user_id']
+  dominio text [not null, note: 'Dominio corporativo extraído del correo (ej. acme.io)']
+  nombre_empresa text [note: 'Nombre comercial de la empresa']
+  descripcion_web text [note: 'Descripción pública obtenida del sitio web']
+  datos_extra_json jsonb [default: `'{}'::jsonb`, note: 'Metadatos variables del dominio (país, SSL; opcional: HSTS, SPF/DMARC)']
+  created_at timestamptz [default: `now()`, note: 'Fecha y hora de creación']
+
+  indexes {
+    (user_id, dominio) [unique, note: 'Evita duplicados por cuenta sin filtrar si otro usuario registró el dominio']
+  }
+
+  Note: 'Empresas enriquecidas desde dominios corporativos. RLS: CRUD completo solo para su dueño.'
+}
+
+Table leads {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Identificador único del lead']
+  user_id uuid [not null, note: 'Dueño del registro (FK a auth.users). Filtro RLS: auth.uid() = user_id']
+  company_id uuid [note: 'Opcional (NULL si es correo gratuito como gmail.com o si se borra la empresa)']
+  nombre_contacto text [not null, note: 'Nombre completo del prospecto']
+  email text [not null, note: 'Correo electrónico del prospecto']
+  cargo text [note: 'Cargo laboral (ej. CTO, CEO, Estudiante)']
+  lead_score int [default: 0, note: 'CHECK (0 <= lead_score <= 100). Reglas: +40 dominio corp., +30 cargo clave, +30 web válida']
+  estado_pipeline text [not null, default: 'nuevo', note: "CHECK IN ('nuevo', 'contactado', 'reunion_agendada', 'descartado')"]
+  created_at timestamptz [default: `now()`, note: 'Fecha y hora de creación']
+
+  indexes {
+    (user_id, email) [unique, note: 'Evita duplicados por cuenta sin revelar registros de otros usuarios']
+  }
+
+  Note: 'Prospectos comerciales individuales. RLS: CRUD completo solo para su dueño.'
+}
+
+Table notes {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Identificador único de la nota']
+  user_id uuid [not null, note: 'Dueño del registro (FK a auth.users). Filtro RLS: auth.uid() = user_id']
+  lead_id uuid [not null, note: 'Lead al que pertenece la nota de seguimiento']
+  contenido text [not null, note: 'Apuntes comerciales del usuario (llamadas, reuniones, acuerdos)']
+  created_at timestamptz [default: `now()`, note: 'Fecha y hora de registro de la nota']
+
+  Note: 'Historial de seguimiento comercial por lead. Se elimina en cascada si se borra el lead. RLS: CRUD solo para su dueño.'
+}
+
+Table audit_logs {
+  id uuid [pk, default: `gen_random_uuid()`, note: 'Identificador único del evento']
+  user_id uuid [not null, note: 'Dueño del registro (FK a auth.users). Filtro RLS: auth.uid() = user_id']
+  accion text [not null, note: 'Acción registrada (ej. importar_lote, cambiar_estado, error_enriquecimiento)']
+  entidad text [not null, note: 'Tipo de recurso afectado (ej. lead, company, lote_csv)']
+  entidad_id uuid [note: 'Opcional (NULL si el evento aplica a un lote completo sin un único ID)']
+  detalles jsonb [default: `'{}'::jsonb`, note: 'Contexto variable del evento en formato JSONB']
+  created_at timestamptz [default: `now()`, note: 'Fecha y hora del evento']
+
+  Note: 'Bitácora de trazabilidad y seguridad sin FK fija. RLS: el usuario autenticado solo tiene permiso SELECT; inserciones reservadas al servidor/n8n.'
+}
+
+// ------------------------------------------------------------------
+// Relaciones (> indica muchos a uno / N:1)
+// ------------------------------------------------------------------
+
+// Propiedad y aislamiento por usuario (si se borra la cuenta, se borran sus datos)
+Ref: companies.user_id > auth.users.id [delete: cascade]
+Ref: leads.user_id > auth.users.id [delete: cascade]
+Ref: notes.user_id > auth.users.id [delete: cascade]
+Ref: audit_logs.user_id > auth.users.id [delete: cascade]
+
+// Relaciones de negocio
+Ref: leads.company_id > companies.id [delete: set null]  // Si se borra la empresa, el lead sobrevive
+Ref: notes.lead_id > leads.id [delete: cascade]         // Si se borra el lead, sus notas se eliminan
