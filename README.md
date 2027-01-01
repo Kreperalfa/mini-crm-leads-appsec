@@ -30,6 +30,6 @@ Esquema relacional multiusuario en Supabase (PostgreSQL), con aislamiento estric
 
 ## Estado actual
 - [x] Semana 1 (Enero): Configuración de entorno, repositorio base y práctica de JSON en JavaScript.
-- [ ] Semana 2 (Enero): Esquema SQL en Supabase, Auth y políticas RLS.
+- [x] Semana 2 (Enero): Esquema SQL en Supabase, Auth y políticas RLS.
 - [ ] Semana 3 (Enero): Base de Next.js y autenticación.
 - [ ] Semana 4 (Enero): CRUD manual de leads y notas + pruebas en Bruno.
